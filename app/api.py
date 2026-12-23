@@ -268,25 +268,40 @@ def _decide(approval_id: str, status: str, ctx: tuple[StaffUser, Session]) -> di
 
 @router.post("/api/approvals/{approval_id}/approve")
 async def approve(approval_id: str, ctx: tuple[StaffUser, Session] = Depends(require_actor)) -> dict:
-    result = _decide(approval_id, "approved", ctx)
+    # Every SQLite transaction starts with BEGIN IMMEDIATE, so a lock wait blocks
+    # the calling thread. The database steps run in a worker thread: on the event
+    # loop, waiting for a lock held by another request would freeze the loop, and a
+    # request that needs the loop to finish (and release that lock) never could.
+    def decide() -> tuple[dict, bool]:
+        result = _decide(approval_id, "approved", ctx)
+        _actor, db = ctx
+        row = db.get(ApprovalQueue, result["id"])
+        dispatch = row is not None and row.action_type in {"reminder", "client_email"}
+        if dispatch:
+            db.commit()
+        return result, dispatch
+
+    result, dispatch = await asyncio.to_thread(decide)
     _actor, db = ctx
-    row = db.get(ApprovalQueue, result["id"])
-    if row is not None and row.action_type in {"reminder", "client_email"}:
-        db.commit()
+    if dispatch:
         preview = await dispatch_approval(db, result["id"])
-        fresh = db.get(ApprovalQueue, result["id"])
-        if fresh is not None:
-            payload = dict(fresh.draft_payload or {})
-            payload["sent"] = False
-            payload["webhook_preview"] = {
-                "header": preview.get("header"),
-                "timestamp": preview.get("timestamp"),
-                "body": preview.get("body"),
-                "delivered": preview.get("delivered", False),
-                "target": preview.get("target") or "",
-            }
-            fresh.draft_payload = payload
-            result["webhook"] = payload["webhook_preview"]
+
+        def record() -> None:
+            fresh = db.get(ApprovalQueue, result["id"])
+            if fresh is not None:
+                payload = dict(fresh.draft_payload or {})
+                payload["sent"] = False
+                payload["webhook_preview"] = {
+                    "header": preview.get("header"),
+                    "timestamp": preview.get("timestamp"),
+                    "body": preview.get("body"),
+                    "delivered": preview.get("delivered", False),
+                    "target": preview.get("target") or "",
+                }
+                fresh.draft_payload = payload
+                result["webhook"] = payload["webhook_preview"]
+
+        await asyncio.to_thread(record)
     return result
 
 
@@ -374,30 +389,35 @@ async def upload_document(
     if len(raw) > 8_000_000:
         raise HTTPException(status_code=413, detail="File is too large.")
     name = (file.filename or "upload.txt").replace("/", "").replace("\\", "")[-180:]
-    result = ingest_upload(
-        db,
-        firm_id=actor.firm_id,
-        client_id=client_id,
-        file_name=name or "upload.txt",
-        raw_bytes=raw,
-        uploaded_by="client_portal" if actor.role == "client" else "staff",
-    )
-    db.add(
-        AuditLog(
-            at=utcnow(),
-            actor_type="client" if actor.role == "client" else "staff",
-            actor_id=actor.id,
-            event="document.uploaded",
-            client_ids_touched=[client_id],
-            tool_name="ingest_upload",
-            tool_args_redacted={"file_name": name, "client_id": client_id},
-            outcome=result.get("ingest_status") or "answered",
-            model="local-deterministic",
-            provider="local",
+
+    def work() -> dict:
+        # Ingest writes chunks and embeddings; keep that SQLite work off the event loop.
+        result = ingest_upload(
+            db,
+            firm_id=actor.firm_id,
+            client_id=client_id,
+            file_name=name or "upload.txt",
+            raw_bytes=raw,
+            uploaded_by="client_portal" if actor.role == "client" else "staff",
         )
-    )
-    db.flush()
-    return result
+        db.add(
+            AuditLog(
+                at=utcnow(),
+                actor_type="client" if actor.role == "client" else "staff",
+                actor_id=actor.id,
+                event="document.uploaded",
+                client_ids_touched=[client_id],
+                tool_name="ingest_upload",
+                tool_args_redacted={"file_name": name, "client_id": client_id},
+                outcome=result.get("ingest_status") or "answered",
+                model="local-deterministic",
+                provider="local",
+            )
+        )
+        db.flush()
+        return result
+
+    return await asyncio.to_thread(work)
 
 
 def _in_scope(actor: StaffUser, db: Session, client_id: str) -> bool:
@@ -506,25 +526,30 @@ async def inspector(request: Request, db: Session = Depends(get_session)) -> dic
     timestamp = request.headers.get("x-timestamp", "")
     signature = request.headers.get("x-signature", "")
     key = request.headers.get("idempotency-key", "") or "anon"
-    secret = secret_value(db, "webhook")
-    valid = verify_signature(secret, timestamp, raw, signature)
-    if not valid:
-        raise HTTPException(status_code=401, detail="Invalid signature.")
-    try:
-        payload = json.loads(raw.decode() or "{}")
-    except json.JSONDecodeError:
-        payload = {}
-    result = {"ok": True, "idempotency_key": key}
-    stored = store_inbound(
-        db,
-        key=key,
-        result=result,
-        signature=signature,
-        body=raw.decode(errors="replace"),
-        valid=True,
-        correlation_id=str(payload.get("approval_id") or "") or None,
-    )
-    return stored["result"]
+
+    def work() -> dict:
+        # Runs off the event loop so a SQLite lock wait cannot stall other requests.
+        secret = secret_value(db, "webhook")
+        valid = verify_signature(secret, timestamp, raw, signature)
+        if not valid:
+            raise HTTPException(status_code=401, detail="Invalid signature.")
+        try:
+            payload = json.loads(raw.decode() or "{}")
+        except json.JSONDecodeError:
+            payload = {}
+        result = {"ok": True, "idempotency_key": key}
+        stored = store_inbound(
+            db,
+            key=key,
+            result=result,
+            signature=signature,
+            body=raw.decode(errors="replace"),
+            valid=True,
+            correlation_id=str(payload.get("approval_id") or "") or None,
+        )
+        return stored["result"]
+
+    return await asyncio.to_thread(work)
 
 
 @router.post("/mcp")

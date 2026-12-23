@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -68,9 +69,42 @@ def store_inbound(session: Session, *, key: str, result: dict, signature: str, b
 
 
 async def dispatch_approval(session: Session, approval_id: str) -> dict:
+    # Database steps run in a worker thread. SQLite starts every transaction with
+    # BEGIN IMMEDIATE, and a lock wait on the event loop would stall every other
+    # request on a single-process server, including the webhook receiver itself.
+    prepared = await asyncio.to_thread(_prepare_delivery, session, approval_id)
+    if "cached" in prepared:
+        return prepared["cached"]
+    preview = prepared["preview"]
+    raw: bytes = prepared["raw"]
+    key: str = prepared["key"]
+    url = preview["target"]
+    if url:
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                response = await client.post(
+                    url,
+                    content=raw,
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Signature": preview["header"].split(": ", 1)[1],
+                        "X-Timestamp": preview["timestamp"],
+                        "Idempotency-Key": key,
+                    },
+                )
+            preview["delivered"] = response.status_code < 300
+            preview["status_code"] = response.status_code
+        except Exception:
+            logger.warning("webhook delivery failed")
+            preview["delivered"] = False
+            preview["error"] = "delivery_failed"
+    return await asyncio.to_thread(_record_delivery, session, approval_id, key, raw, preview)
+
+
+def _prepare_delivery(session: Session, approval_id: str) -> dict:
     row = session.get(ApprovalQueue, approval_id)
     if row is None:
-        return {"delivered": False, "error": "missing"}
+        return {"cached": {"delivered": False, "error": "missing"}}
     payload = row.draft_payload or {}
     body_obj = {
         "approval_id": row.id,
@@ -87,7 +121,10 @@ async def dispatch_approval(session: Session, approval_id: str) -> dict:
     key = f"{approval_id}:approved:1"
     existing = session.get(WebhookEvent, f"out:{key}")
     if existing is not None and (existing.result_json or {}).get("delivered"):
-        return existing.result_json
+        cached = existing.result_json
+        session.commit()
+        return {"cached": cached}
+    # Release the SQLite write lock before the network call so the receiver can write.
     session.commit()
     url = os.environ.get("N8N_WEBHOOK_URL", "").strip()
     preview = {
@@ -98,25 +135,10 @@ async def dispatch_approval(session: Session, approval_id: str) -> dict:
         "delivered": False,
         "target": url,
     }
-    if url:
-        try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.post(
-                    url,
-                    content=raw,
-                    headers={
-                        "Content-Type": "application/json",
-                        "X-Signature": f"sha256={signature}",
-                        "X-Timestamp": timestamp,
-                        "Idempotency-Key": key,
-                    },
-                )
-            preview["delivered"] = response.status_code < 300
-            preview["status_code"] = response.status_code
-        except Exception:
-            logger.warning("webhook delivery failed")
-            preview["delivered"] = False
-            preview["error"] = "delivery_failed"
+    return {"preview": preview, "raw": raw, "key": key}
+
+
+def _record_delivery(session: Session, approval_id: str, key: str, raw: bytes, preview: dict) -> dict:
     try:
         with session.begin_nested():
             session.add(
@@ -127,7 +149,7 @@ async def dispatch_approval(session: Session, approval_id: str) -> dict:
                     received_at=utcnow(),
                     processed_at=utcnow(),
                     result_json=preview,
-                    signature=f"sha256={signature}",
+                    signature=preview["header"].split(": ", 1)[1],
                     body=raw.decode(),
                     valid_signature=True,
                 )
