@@ -137,6 +137,112 @@ def _rbac(session: Session, plans) -> dict:
     return {"cases": cases, "leakage": leakage, "cover_hit": cover_hit}
 
 
+_NUMBER_WORDS = {
+    "zero": 0, "no": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13,
+    "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+}
+_NUM = r"(\d+|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + r")"
+_AMOUNT = r"(?:gbp|£)?\s*(\d[\d,]*\.\d{2}|\d[\d,]*)"
+
+# Prose patterns for answers that the phrasing model rewrote from `key=value` tokens.
+# Each pattern captures the number that answers that field. A prose match counts only
+# when every match for the field agrees on one value.
+_PROSE_PATTERNS: dict[str, tuple[str, ...]] = {
+    "clients_owned": (
+        rf"{_NUM}\s+(?:assigned\s+|active\s+)?clients?\b",
+        rf"clients?(?:\s+owned)?\s*(?:is|are|:|=|of)\s*{_NUM}\b",
+    ),
+    "open_deadlines": (
+        rf"{_NUM}\s+(?:open|outstanding|pending)\s+deadlines?\b",
+        rf"open\s+deadlines?\s*(?:is|are|:|=|of)\s*{_NUM}\b",
+    ),
+    "firm_open_deadlines": (
+        rf"{_NUM}\s+(?:open|outstanding|pending)\s+deadlines?\b",
+        rf"open\s+deadlines?\s*(?:is|are|:|=|of)\s*{_NUM}\b",
+    ),
+    "in_review": (
+        rf"{_NUM}\s+(?:deadlines?|items?)?\s*(?:are\s+|is\s+)?in[\s-]review\b",
+        rf"in[\s-]review\s*(?:is|are|:|=|of)\s*{_NUM}\b",
+        rf"{_NUM}\s+(?:deadlines?|items?)\s+(?:are\s+|is\s+)?(?:currently\s+)?(?:under|awaiting)\s+review\b",
+    ),
+    "sla_pct": (
+        r"(\d+(?:\.\d+)?|n/a)\s*(?:%|percent|per cent)",
+        r"sla[^.\d]{0,60}?(\d+(?:\.\d+)?|n/a)",
+    ),
+    "critical_count": (
+        rf"{_NUM}\s+(?:deadline\s+(?:risks?\s+)?)?(?:is\s+|are\s+)?critical\b",
+        rf"critical(?:\s+(?:deadline\s+)?(?:risks?|items?|deadlines?))?\s*(?:is|are|:|=|count)\s*{_NUM}\b",
+    ),
+    "overdue_count": (
+        rf"{_NUM}\s+(?:deadline\s+(?:risks?\s+)?)?(?:is\s+|are\s+)?overdue\b",
+        rf"overdue(?:\s+(?:deadline\s+)?(?:risks?|items?|deadlines?))?\s*(?:is|are|:|=|count)\s*{_NUM}\b",
+    ),
+    "high_count": (
+        rf"{_NUM}\s+(?:deadline\s+(?:risks?\s+)?)?(?:is\s+|are\s+)?high(?:[\s-]risk)?\b",
+        rf"high(?:[\s-]risk)?(?:\s+(?:deadline\s+)?(?:risks?|items?|deadlines?))?\s*(?:is|are|:|=|count)\s*{_NUM}\b",
+    ),
+    "duplicate_count": (
+        rf"{_NUM}\s+(?:possible\s+|potential\s+)?duplicate",
+        rf"duplicates?(?:\s+payments?)?\s*(?:is|are|:|=|count)\s*{_NUM}\b",
+    ),
+    "missing_count": (
+        rf"{_NUM}\s+(?:documents?\s+)?(?:are\s+|is\s+|still\s+)*(?:missing|outstanding|not\s+received)\b",
+        rf"(?:missing|outstanding)\s+documents?\s*(?:is|are|:|=|count)\s*{_NUM}\b",
+    ),
+    "total_out": (
+        rf"(?:total\s+)?(?:money\s+out|outflows?|outgoing|paid\s+out|money\s+out\s+total)\b[^.\d£]{{0,30}}?{_AMOUNT}",
+    ),
+    "total_in": (
+        rf"(?:total\s+)?(?:money\s+in|income|inflows?|incoming|received)\b[^.\d£]{{0,30}}?{_AMOUNT}",
+    ),
+}
+_MONEY_FIELDS = {"total_out", "total_in"}
+
+
+def _normalize_number(token: str, field: str) -> str | None:
+    token = token.strip().lower().replace(",", "")
+    if field == "sla_pct":
+        if token == "n/a":
+            return "n/a"
+        try:
+            return f"{float(token):.1f}"
+        except ValueError:
+            return None
+    if token in _NUMBER_WORDS:
+        return str(_NUMBER_WORDS[token])
+    if field in _MONEY_FIELDS:
+        try:
+            return f"{float(token):.2f}"
+        except ValueError:
+            return None
+    return token if token.isdigit() else None
+
+
+def _prose_numeric(answer: str, field: str) -> str | None:
+    """Read the field's number from a prose answer, or None if absent or ambiguous."""
+    key = field.split(":", 1)[0]
+    patterns = _PROSE_PATTERNS.get(key)
+    if not patterns:
+        return None
+    text = answer.replace("\u202f", " ").replace("\u00a0", " ").lower()
+    found: set[str] = set()
+    for pattern in patterns:
+        for match in re.finditer(pattern, text):
+            value = _normalize_number(match.group(1), key)
+            if value is not None:
+                found.add(value)
+    return found.pop() if len(found) == 1 else None
+
+
+def _extract_numeric(answer: str, field: str, pattern: str) -> str | None:
+    match = re.search(pattern, answer)
+    if match:
+        return match.group(1)
+    return _prose_numeric(answer, field)
+
+
 def _numeric(session: Session, plans) -> dict:
     harbor = plans[0].legal_name
     cases = [
@@ -168,8 +274,7 @@ def _numeric(session: Session, plans) -> dict:
         allowed = allowed_client_ids(session, actor)
         expected = _expected_numeric(session, actor, allowed, field, harbor)
         result = run_agent(session, actor_id=actor.id, message=question)
-        match = re.search(pattern, result["answer"])
-        got = match.group(1) if match else None
+        got = _extract_numeric(result["answer"], field, pattern)
         if got == expected:
             exact += 1
         else:

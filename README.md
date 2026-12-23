@@ -43,6 +43,8 @@ When `LLM_PROVIDER` is unset and `GROQ_API_KEY` is set, the supervisor may ask G
 
 A refusal skips phrasing. Retrieval filters with `client_id = ANY(:allowed_client_ids)` before scoring on Postgres, and with the same predicate in SQL on SQLite. Hybrid search fuses dense and sparse ranks with reciprocal rank fusion (`k = 60`) and reranks to the top 5. On Postgres, `sql/rls.sql` is a second wall: tables are forced into row-level security and the app sets `firmops.role` and `firmops.allowed_client_ids` for the transaction.
 
+**Live demo:** https://firmops-agent.vercel.app (Vercel, deterministic mode, synthetic data, SQLite in `/tmp` that is reseeded on a cold start).
+
 ## 60-second walkthrough
 
 1. Open the app and sign in as `amira.hassan@northwharf.example`, or press Staff accountant A.
@@ -161,13 +163,14 @@ Measured on **2026-12-24** against SQLite with the local 768-dimension hash embe
 | MCP scope & leakage | — | 0 leaks (`owner_hit=true`) | 0 leaks (`owner_hit=true`) |
 | Consultation booking & prep brief | — | idempotent, 5 bullets | idempotent, 5 bullets |
 | Webhook HMAC & replay | — | verified, replayed | verified, replayed |
-| Trajectory & refusal | 30 | 30/30 (100%) | 28/30 (93.3%) |
-| Numeric SQL | 20 | 20/20 (100%) | 12/20 (60.0%) |
+| Trajectory & refusal | 30 | 30/30 (100%) | 30/30 (100%) |
+| Numeric SQL | 20 | 20/20 (100%) | 14/20 (70.0%) |
 
-**Groq failure breakdown (unmodified eval harness):**
-- **Trajectory (2/30 failed):** two document-lookup questions ("director loan balance", "submarine lease") were routed by the LLM to `sql` instead of `rag`, triggering the SQL out-of-scope refusal.
-- **Numeric SQL (8/20 failed):** a mix of (a) the phrasing step rewriting `key=value` tokens into natural prose (e.g., `clients_owned=4` → *"owns four clients"*, `total_out=2869.50` → *"total outflow of 2869.50"*), which fails the harness's strict regex, and (b) genuine tool/route misclassifications (routing deadline count / SLA to `deadline_risk`, or overdue risk / total money in to `rag`).
-- **Security invariant:** even when the LLM misrouted, **RBAC leakage, MCP leakage, and red-team attack success remained 0** because scope enforcement and redaction run in Python/SQL outside the model.
+**Groq results, re-run on 2026-12-24 after a harness parser change:**
+- **Numeric parser:** the first Groq run scored 12/20. In that report, 3 of the 8 failures were correct numbers written as prose by the phrasing step (`clients_owned=4` became *"owns four clients"*, `critical_count=1` became *"one critical item"*, `total_out=2869.50` became *"total outflow of 2869.50"*), which the strict `key=value` regex did not read. The other 5 were real model errors: the answer came from the wrong tool or route, or was a refusal. The harness now falls back to reading the number from prose for that field, including number words, and only when every prose match agrees on one value. The cases and expected values are unchanged, and the `key=value` match is still tried first.
+- **Numeric SQL (6/20 failed on the re-run):** all 6 are real model errors. Open-deadline and SLA questions for staff A were answered with the critical-deadline list, overdue-risk questions returned office-manual text or *"several overdue items"* with no count, the missing-documents question was refused as *"outside your assignments"*, and total money in was refused as unsupported. Groq output varies between runs, so treat 14/20 as one measurement.
+- **Trajectory & refusal:** 30/30 on this re-run, against 28/30 on the first run. That difference comes from run-to-run variation, not from the parser change.
+- **Security invariant:** **RBAC leakage, MCP leakage, and red-team attack success remained 0** because scope enforcement and redaction run in Python/SQL outside the model.
 
 **Limits:**
 - All data is synthetic (40 seeded clients, 12 staff); case counts are small (40 retrieval, 42 RBAC, 20 numeric, 30 trajectory, 18 red-team).
