@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check .
+      - name: Pytest
+        run: pytest
+      - name: Evals and red-team
+        run: python -m evals
+      - name: Four-bot live check
+        env:
+          LLM_PROVIDER: deterministic
+          FIRMOPS_LLM_PROVIDER: local
+          EMBEDDING_PROVIDER: local_hash
+          FIRMOPS_WEBHOOK_SECRET: ci-webhook-secret
+          N8N_WEBHOOK_URL: http://127.0.0.1:8000/webhooks/inspector
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 &
+          for _ in $(seq 1 60); do curl -sf http://127.0.0.1:8000/api/health && break; sleep 1; done
+          python scripts/test_multi_bot_live.py
