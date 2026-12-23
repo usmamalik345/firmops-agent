@@ -1,0 +1,53 @@
+{
+  "name": "FirmOps daily deadline scan",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 6 * * 1-5"
+            }
+          ]
+        }
+      },
+      "name": "Weekday 06:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:8000/api/jobs/deadline-scan",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{$env.FIRMOPS_TOKEN}}"
+            }
+          ]
+        }
+      },
+      "name": "Scan deadlines",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 300]
+    }
+  ],
+  "connections": {
+    "Weekday 06:00": {
+      "main": [
+        [
+          {
+            "node": "Scan deadlines",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

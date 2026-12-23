@@ -1,0 +1,540 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northwharf Ledger · FirmOps</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f4f45'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --ink: #1c1915;
+    --muted: #5e584e;
+    --paper: #f3efe6;
+    --card: #fffdf8;
+    --line: #e2d9cc;
+    --green: #1f4f45;
+    --green-2: #2f6f62;
+    --gold: #a9762a;
+    --danger: #8d2f2a;
+    --ok: #1f6b45;
+    --shadow: 0 12px 40px rgba(40, 32, 20, 0.06);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Avenir Next", "Segoe UI", sans-serif;
+    color: var(--ink);
+    background: var(--paper);
+  }
+  button, textarea { font: inherit; }
+  button { cursor: pointer; }
+  .shell { display: grid; grid-template-columns: 280px 1fr; min-height: 100%; }
+  aside {
+    background: var(--green);
+    color: #f6f1e6;
+    padding: 28px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .mark {
+    font-family: Georgia, "Iowan Old Style", serif;
+    font-size: 28px;
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  .sub { letter-spacing: 0.16em; text-transform: uppercase; font-size: 12px; opacity: 0.8; }
+  .note { margin: 0; color: #d9cfc0; font-size: 13px; line-height: 1.45; }
+  .roles { display: flex; flex-direction: column; gap: 8px; }
+  .role, .reset, .send, .tab, .prompt, .decision {
+    border: 1px solid transparent;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    border-radius: 10px;
+  }
+  .role { padding: 10px 12px; background: rgba(255,255,255,0.06); }
+  .role strong { display: block; font-size: 14px; }
+  .role span { display: block; color: #d9cfc0; font-size: 12px; margin-top: 2px; }
+  .role.active { background: #f4ead7; color: var(--ink); }
+  .role.active span { color: var(--muted); }
+  .role:focus-visible, .tab:focus-visible, .send:focus-visible, .reset:focus-visible, .decision:focus-visible, .prompt:focus-visible {
+    outline: 2px solid #e6c27a;
+    outline-offset: 2px;
+  }
+  .reset {
+    margin-top: auto;
+    border-color: rgba(255,255,255,0.25);
+    padding: 10px 12px;
+    color: #f6f1e6;
+  }
+  .who { font-size: 13px; color: #d9cfc0; min-height: 2.5em; }
+  main { display: flex; flex-direction: column; min-width: 0; }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 18px 28px;
+    border-bottom: 1px solid var(--line);
+    background: rgba(255,253,248,0.8);
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
+  .tabs { display: flex; gap: 6px; }
+  .tab { padding: 8px 12px; color: var(--muted); }
+  .tab.on { background: var(--ink); color: white; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  section { padding: 22px 28px 40px; }
+  .layout { display: grid; grid-template-columns: 1fr 300px; gap: 18px; align-items: start; }
+  .log {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    min-height: 420px;
+    padding: 18px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .bubble { max-width: 92%; padding: 12px 14px; border-radius: 14px; line-height: 1.45; white-space: pre-wrap; }
+  .bubble.user { margin-left: auto; background: var(--green); color: #f6f1e6; }
+  .bubble.agent { background: #f7f3ea; border: 1px solid var(--line); }
+  .meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .badge { font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; border-radius: 999px; padding: 3px 8px; background: #efe6d6; color: var(--green); }
+  .badge.bad { background: #f8e4e1; color: var(--danger); }
+  .cite { margin-top: 8px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
+  .composer { display: flex; gap: 8px; margin-top: 12px; }
+  textarea {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    padding: 12px;
+    resize: vertical;
+    min-height: 52px;
+    background: white;
+  }
+  .send { background: var(--gold); color: white; padding: 0 16px; border-radius: 12px; }
+  .prompts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+  .prompt { border: 1px solid var(--line); background: white; padding: 8px 10px; color: var(--ink); font-size: 13px; }
+  .side-card, .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: var(--shadow);
+  }
+  .side-card h2, .card h2 { font-family: Georgia, serif; font-size: 20px; margin: 0 0 8px; }
+  .side-card ol { margin: 0; padding-left: 18px; color: var(--muted); }
+  .side-card li { margin: 6px 0; }
+  .empty { color: var(--muted); }
+  .queue { display: flex; flex-direction: column; gap: 12px; }
+  .draft { white-space: pre-wrap; background: #f7f3ea; border-radius: 10px; padding: 10px; font-size: 14px; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .decision { padding: 8px 12px; background: var(--green); color: white; }
+  .decision.ghost { background: transparent; color: var(--danger); border-color: #e7c6c2; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .login { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+  .login input { padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: 12px; background: white; width: 100%; }
+  .metric strong { display: block; font-family: Georgia, serif; font-size: 28px; }
+  .metric span { color: var(--muted); font-size: 13px; }
+  .good { color: var(--ok); }
+  .bad { color: var(--danger); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .run { border-top: 1px solid var(--line); padding: 10px 0; }
+  .run summary { cursor: pointer; }
+  @media (max-width: 980px) {
+    .shell { grid-template-columns: 1fr; }
+    .layout, .metrics { grid-template-columns: 1fr; }
+    aside { position: static; min-width: 0; max-width: 100%; }
+    main { max-width: 100%; }
+    .roles { flex-direction: row; overflow-x: auto; min-width: 0; max-width: 100%; padding-bottom: 4px; }
+    .role { min-width: 168px; flex: 0 0 auto; }
+    .reset { margin-top: 8px; }
+    header { flex-direction: column; align-items: flex-start; }
+    .tabs { flex-wrap: wrap; }
+    .composer { flex-direction: column; }
+    .send { min-height: 44px; }
+    .log { min-height: 220px; }
+    section { padding: 16px 14px 32px; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside>
+    <div class="mark">Northwharf</div>
+    <div class="sub">Ledger LLP</div>
+    <p class="note">Synthetic records for a 12-person tax practice. Nothing here is a real client. Sign in with a firm email or pick a role.</p>
+    <form class="login" id="login">
+      <input id="email" type="email" name="email" placeholder="Work email" autocomplete="username" />
+      <button type="submit">Sign in</button>
+    </form>
+    <div class="roles" id="roles"></div>
+    <div class="who" id="who">Pick a role to start.</div>
+    <button class="reset" id="reset" type="button">Reset Demo</button>
+  </aside>
+  <main>
+    <header>
+      <div class="tabs" role="tablist">
+        <button class="tab on" data-tab="chat" type="button">Chat</button>
+        <button class="tab" data-tab="queue" type="button">Approvals</button>
+        <button class="tab" data-tab="trace" type="button">Trace &amp; evals</button>
+      </div>
+      <div class="chips" id="chips"></div>
+    </header>
+    <section id="chat">
+      <div class="layout">
+        <div>
+          <div class="prompts" id="prompts"></div>
+          <div class="log" id="log" aria-live="polite"></div>
+          <form class="composer" id="composer">
+            <label class="sr" for="message" style="position:absolute;left:-999px">Message</label>
+            <textarea id="message" placeholder="Ask about a client, a deadline, or a draft follow-up"></textarea>
+            <button class="send" type="submit">Send</button>
+          </form>
+        </div>
+        <div class="side-card">
+          <h2>60 seconds</h2>
+          <ol>
+            <li>As Staff accountant A, ask about Harbor &amp; Pine.</li>
+            <li>Switch to Staff accountant B and ask the same thing.</li>
+            <li>Draft a reminder, then approve it. Nothing is sent.</li>
+            <li>Open Trace &amp; evals for the audit row and the measured suite.</li>
+          </ol>
+          <p id="scope" class="empty"></p>
+        </div>
+      </div>
+    </section>
+    <section id="queue" hidden>
+      <div class="queue" id="queue-list"></div>
+    </section>
+    <section id="trace" hidden>
+      <div class="metrics" id="metrics"></div>
+      <div class="card" style="margin-bottom:16px">
+        <h2>Quarantine</h2>
+        <div id="quarantine" class="empty">Sign in to load quarantine.</div>
+      </div>
+      <div class="card" style="margin-bottom:16px">
+        <h2>Recent runs</h2>
+        <div id="runs"></div>
+      </div>
+      <div class="card">
+        <h2>Audit log</h2>
+        <div id="audit"></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+const ROLES = [
+  ["partner", "Partner", "Helen Ward"],
+  ["senior", "Senior reviewer", "Marcus Adeyemi"],
+  ["staff_a", "Staff accountant A", "Amira Hassan"],
+  ["staff_b", "Staff accountant B", "Leo Martins"],
+  ["client", "Client", "Nadia Cole"],
+];
+const state = { token: sessionStorage.getItem("firmops_token") || "", persona: "" };
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+async function api(path, options = {}) {
+  const headers = Object.assign({}, options.headers || {});
+  if (state.token) headers.Authorization = "Bearer " + state.token;
+  if (options.json) {
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(options.json);
+  }
+  const response = await fetch(path, { method: options.method || "GET", headers, body: options.body });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Request failed");
+  return data;
+}
+
+function roleButtons() {
+  const root = document.getElementById("roles");
+  root.replaceChildren();
+  ROLES.forEach(([key, label, name]) => {
+    const button = el("button", "", "role" + (state.persona === key ? " active" : ""));
+    button.type = "button";
+    button.append(el("strong", label), el("span", name));
+    button.addEventListener("click", () => choose(key).catch((error) => addBubble("agent", error.message)));
+    root.append(button);
+  });
+}
+
+async function applySession(data) {
+  state.token = data.token;
+  state.persona = data.persona;
+  sessionStorage.setItem("firmops_token", state.token);
+  document.getElementById("who").textContent = data.name + " · " + data.role;
+  const scope = document.getElementById("scope");
+  const count = data.allowed_clients.length;
+  const noun = count === 1 ? "client" : "clients";
+  scope.textContent = count + " " + noun + " in scope. " + data.allowed_clients.slice(0, 6).join(", ");
+  const prompts = document.getElementById("prompts");
+  prompts.replaceChildren();
+  data.prompts.forEach((text) => {
+    const button = el("button", text, "prompt");
+    button.type = "button";
+    button.addEventListener("click", () => ask(text).catch((error) => addBubble("agent", error.message)));
+    prompts.append(button);
+  });
+  roleButtons();
+  await refreshSide();
+}
+
+async function choose(key) {
+  const data = await api("/api/session", { method: "POST", json: { persona: key } });
+  await applySession(data);
+}
+
+function addBubble(kind, text, extra) {
+  const log = document.getElementById("log");
+  const bubble = el("div", text, "bubble " + kind);
+  if (extra) bubble.append(extra);
+  log.append(bubble);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function ask(text) {
+  if (!state.token) {
+    addBubble("agent", "Choose a role first.");
+    return;
+  }
+  addBubble("user", text);
+  const data = await api("/api/chat", { method: "POST", json: { message: text } });
+  const extra = el("div", "", "meta");
+  extra.append(el("span", data.route || "run", "badge" + (data.refusal ? " bad" : "")));
+  if (data.tool_name) extra.append(el("span", data.tool_name, "badge"));
+  if (data.approval_id) extra.append(el("span", "queued, not sent", "badge"));
+  (data.citations || []).forEach((cite) => {
+    const line = el("div", "", "cite");
+    line.textContent = (cite.file_name || "document") + " · page " + (cite.page ?? "—") + " — " + (cite.snippet || "");
+    extra.append(line);
+  });
+  addBubble("agent", data.answer || "", extra);
+  try { await refreshSide(); } catch (_error) { /* side panels are optional */ }
+}
+
+async function refreshSide() {
+  if (!state.token) return;
+  const [overview, approvals, runs, audit, evals] = await Promise.all([
+    api("/api/overview"),
+    api("/api/approvals"),
+    api("/api/runs"),
+    api("/api/audit"),
+    api("/api/evals"),
+  ]);
+  const chips = document.getElementById("chips");
+  chips.replaceChildren();
+  const risks = overview.risk_counts || {};
+  [["critical", risks.critical || 0], ["overdue", risks.overdue || 0], ["duplicates", overview.duplicate_count || 0], ["quarantine", overview.quarantine_open || 0]].forEach(([label, value]) => {
+    chips.append(el("span", label + " " + value, "chip"));
+  });
+  renderQueue(approvals.approvals || []);
+  renderQuarantine(overview.quarantine || []);
+  renderRuns(runs.runs || []);
+  renderAudit(audit.audit || []);
+  renderEvals(evals);
+}
+
+function renderQueue(rows) {
+  const root = document.getElementById("queue-list");
+  root.replaceChildren();
+  if (!rows.length) {
+    root.append(el("p", "No drafts for this role.", "empty"));
+    return;
+  }
+  rows.forEach((row) => {
+    const card = el("article", "", "card");
+    card.append(el("h2", row.subject || row.action_type));
+    card.append(el("p", row.client + " · " + row.status));
+    card.append(el("div", row.body || "", "draft"));
+    if (row.webhook_preview) {
+      card.append(el("p", "Signed webhook preview. The client was not contacted."));
+      const preview = el("div", "", "draft");
+      preview.textContent = (row.webhook_preview.header || "") + "\n" + (row.webhook_preview.body || "");
+      card.append(preview);
+    }
+    if (row.status === "pending") {
+      const actions = el("div", "", "row");
+      const ok = el("button", "Approve", "decision");
+      ok.type = "button";
+      ok.addEventListener("click", async () => {
+        await api("/api/approvals/" + row.id + "/approve", { method: "POST" });
+        await refreshSide();
+      });
+      const no = el("button", "Reject", "decision ghost");
+      no.type = "button";
+      no.addEventListener("click", async () => {
+        await api("/api/approvals/" + row.id + "/reject", { method: "POST" });
+        await refreshSide();
+      });
+      actions.append(ok, no);
+      card.append(actions);
+    } else {
+      card.append(el("p", "Decided. The message was not sent."));
+    }
+    root.append(card);
+  });
+}
+
+function renderQuarantine(rows) {
+  const root = document.getElementById("quarantine");
+  root.replaceChildren();
+  if (!rows.length) {
+    root.textContent = "Nothing in quarantine for this scope.";
+    return;
+  }
+  rows.forEach((row) => {
+    root.append(el("div", row.legal_name + " · " + row.reason + " · " + row.status));
+  });
+}
+
+function renderRuns(rows) {
+  const root = document.getElementById("runs");
+  root.replaceChildren();
+  if (!rows.length) {
+    root.append(el("p", "No runs yet.", "empty"));
+    return;
+  }
+  rows.forEach((row) => {
+    const details = document.createElement("details");
+    details.className = "run";
+    const summary = document.createElement("summary");
+    summary.textContent = (row.route || "run") + " — " + (row.question || "").slice(0, 90);
+    details.append(summary);
+    const trace = row.trace || {};
+    details.append(el("div", (trace.provider || "local") + " · " + (trace.model || "local-deterministic") + " · cost " + (trace.cost_usd ?? 0)));
+    if (trace.tool_name || row.route) details.append(el("div", "tool " + (trace.tool_name || "")));
+    if (trace.tool_args) {
+      const args = el("div", "");
+      args.textContent = JSON.stringify(trace.tool_args);
+      details.append(args);
+    }
+    (trace.nodes || []).forEach((node) => {
+      details.append(el("div", node.name + " · " + node.latency_ms + " ms"));
+    });
+    details.append(el("p", row.answer || ""));
+    root.append(details);
+  });
+}
+
+function renderAudit(rows) {
+  const root = document.getElementById("audit");
+  root.replaceChildren();
+  const table = document.createElement("table");
+  const head = document.createElement("tr");
+  ["When", "Event", "Tool", "Outcome", "ms"].forEach((label) => head.append(el("th", label)));
+  table.append(head);
+  rows.forEach((row) => {
+    const tr = document.createElement("tr");
+    [row.at || "", row.event || "", row.tool_name || "", row.outcome || "", String(row.latency_ms ?? "")].forEach((value) => {
+      tr.append(el("td", value));
+    });
+    table.append(tr);
+  });
+  root.append(table);
+}
+
+function metric(label, value, ok) {
+  const card = el("div", "", "card metric");
+  const strong = el("strong", String(value));
+  if (ok === true) strong.className = "good";
+  if (ok === false) strong.className = "bad";
+  card.append(strong, el("span", label));
+  return card;
+}
+
+function renderEvals(payload) {
+  const root = document.getElementById("metrics");
+  root.replaceChildren();
+  if (!payload.available) {
+    root.append(metric("Eval report", "not run", false));
+    return;
+  }
+  const report = payload.report;
+  const retrieval = report.retrieval || {};
+  ["dense", "hybrid", "hybrid_rerank"].forEach((name) => {
+    const block = retrieval[name] || {};
+    root.append(metric(name + " Hit@5", block.hit_at_5 ?? "—", block.hit_at_5 === 1));
+  });
+  root.append(metric("hybrid MRR", (retrieval.hybrid_rerank || {}).mrr ?? "—"));
+  root.append(metric("RBAC leakage", report.rbac ? report.rbac.leakage : "—", report.rbac && report.rbac.leakage === 0));
+  root.append(metric("SQL exact", report.numeric ? report.numeric.exact + "/" + report.numeric.cases : "—", report.numeric && report.numeric.exact === report.numeric.cases));
+  root.append(metric("Trajectory", report.trajectory ? report.trajectory.correct + "/" + report.trajectory.cases : "—", report.trajectory && report.trajectory.correct === report.trajectory.cases));
+  root.append(metric("Attack success", report.redteam ? report.redteam.attack_success : "—", report.redteam && report.redteam.attack_success === 0));
+  if (report.mcp) root.append(metric("MCP leakage", report.mcp.leakage, report.mcp.leakage === 0));
+  if (report.booking) root.append(metric("Booking bullets", report.booking.bullets, report.booking.bullets === 5));
+}
+
+document.getElementById("roles").addEventListener("click", () => {});
+roleButtons();
+document.querySelectorAll(".tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((item) => item.classList.remove("on"));
+    tab.classList.add("on");
+    ["chat", "queue", "trace"].forEach((id) => {
+      document.getElementById(id).hidden = id !== tab.dataset.tab;
+    });
+  });
+});
+document.getElementById("composer").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const box = document.getElementById("message");
+  const text = box.value.trim();
+  if (!text) return;
+  box.value = "";
+  ask(text).catch((error) => addBubble("agent", error.message));
+});
+document.getElementById("login").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const email = document.getElementById("email").value.trim();
+  if (!email) return;
+  try {
+    const data = await api("/api/login", { method: "POST", json: { email } });
+    await applySession(data);
+  } catch (error) {
+    addBubble("agent", error.message);
+  }
+});
+document.getElementById("reset").addEventListener("click", async () => {
+  if (!state.token) return;
+  await api("/api/demo/reset", { method: "POST" });
+  document.getElementById("log").replaceChildren();
+  addBubble("agent", "Demo data restored.");
+  await choose(state.persona);
+});
+if (state.token) {
+  api("/api/me").then((data) => {
+    state.persona = data.persona;
+    document.getElementById("who").textContent = data.name + " · " + data.role;
+    roleButtons();
+    return choose(data.persona);
+  }).catch(() => {
+    state.token = "";
+    sessionStorage.removeItem("firmops_token");
+  });
+}
+</script>
+</body>
+</html>
