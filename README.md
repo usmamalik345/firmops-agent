@@ -219,3 +219,9 @@ The `n8n` service is behind the `n8n` profile so a normal `docker compose up` do
 ## What this version leaves out
 
 WhatsApp, OCR of scanned pages, dbt, Kubernetes, fine-tuning, and voice are not in this version. The consultation slots are rows in this database, not a Google Calendar. The `calendar_account_ref` column stays null.
+
+## Author
+
+Built by [Osama Malik](https://osamamalik.me), AI Agent Engineer in Islamabad, Pakistan. Hire or view case studies at [osamamalik.me/hire](https://osamamalik.me/hire/) and [osamamalik.me/blog](https://osamamalik.me/blog/).
+
+
